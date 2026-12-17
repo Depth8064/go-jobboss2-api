@@ -58,6 +58,7 @@ type Client struct {
 	clientID      string
 	clientSecret  string
 	scope         string
+	onPremises    *OnPremisesCredentials
 	httpClient    *http.Client
 	refreshSkew   time.Duration
 	max401Retries int
@@ -181,6 +182,9 @@ func (c *Client) TokenURL() string {
 
 // AccessToken returns a valid bearer token, refreshing it when required.
 func (c *Client) AccessToken(ctx context.Context) (string, error) {
+	if c.onPremises != nil {
+		return c.onPremisesAccessToken(ctx)
+	}
 	c.mu.RLock()
 	if c.accessToken != "" && time.Now().Before(c.tokenExpiry) {
 		tok := c.accessToken
@@ -343,11 +347,9 @@ func buildAPIURL(baseURL, endpoint string) (string, error) {
 		relPath = strings.TrimPrefix(relPath, "/api")
 	}
 
-	if basePath == "" {
-		base.Path = relPath
-	} else {
-		base.Path = basePath + relPath
-	}
+	escapedPath := basePath + relPath
+	base.Path, _ = url.PathUnescape(escapedPath)
+	base.RawPath = escapedPath
 	base.RawQuery = rel.RawQuery
 	base.Fragment = rel.Fragment
 	return base.String(), nil
@@ -370,6 +372,11 @@ func (c *Client) doWithStatus(ctx context.Context, method, endpoint string, quer
 	requestURL, err := buildAPIURL(c.baseURL, endpoint)
 	if err != nil {
 		return nil, 0, err
+	}
+	if c.onPremises != nil {
+		if err := c.validateOnPremisesTarget(requestURL); err != nil {
+			return nil, 0, err
+		}
 	}
 
 	// buildAPIURL already validates and normalizes URL input.
@@ -446,6 +453,9 @@ retryLoop:
 				continue
 			}
 
+			if c.onPremises != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				return nil, 0, fmt.Errorf("on-premises API redirect rejected (HTTP %d)", resp.StatusCode)
+			}
 			if resp.StatusCode >= 400 {
 				apiErr := &APIError{
 					StatusCode: resp.StatusCode,
@@ -511,6 +521,12 @@ func PostJSON[Req any, Resp any](ctx context.Context, c *Client, endpoint string
 	body, err := c.Post(ctx, endpoint, payload)
 	if err != nil {
 		return out, err
+	}
+	if response, ok := any(&out).(interface{ decodeOnPremisesPost([]byte) error }); c.onPremises != nil && ok {
+		if err := response.decodeOnPremisesPost(body); err != nil {
+			return out, fmt.Errorf("decode POST response: %w", err)
+		}
+		return out, nil
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return out, fmt.Errorf("decode POST response: %w", err)
