@@ -78,3 +78,20 @@ func TestRootFacadeWrappers(t *testing.T) {
 		t.Fatalf("PatchNoContentJSON wrapper failed: meta=%+v err=%v", meta, err)
 	}
 }
+
+func TestOnPremisesFacade(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"result":"hash"}`))
+	}))
+	defer server.Close()
+	cfg := Config{BaseURL: server.URL}
+	creds := OnPremisesCredentials{APIKey: "key", Username: "user", AllowInsecureHTTP: true}
+	hash, err := RegisterOnPremises(context.Background(), cfg, creds, "password")
+	if err != nil || hash != "hash" {
+		t.Fatalf("register: hash=%q error=%v", hash, err)
+	}
+	creds.PasswordHash = hash
+	if _, err := NewOnPremisesClient(cfg, creds); err != nil {
+		t.Fatal(err)
+	}
+}

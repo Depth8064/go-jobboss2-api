@@ -23,6 +23,13 @@ type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("forced read error") }
 
+type closeErrorBody struct {
+	io.Reader
+	err error
+}
+
+func (b closeErrorBody) Close() error { return b.err }
+
 func TestAPIErrorError(t *testing.T) {
 	err := (&APIError{StatusCode: 400, URL: "https://x", Body: "bad"}).Error()
 	if !strings.Contains(err, "400") || !strings.Contains(err, "https://x") || !strings.Contains(err, "bad") {
@@ -367,6 +374,27 @@ func TestDoErrorBranches(t *testing.T) {
 
 		if _, err := c.Do(context.Background(), http.MethodGet, "/x", nil, nil); err == nil {
 			t.Fatalf("expected response read error")
+		}
+	})
+
+	t.Run("response close failure", func(t *testing.T) {
+		closeErr := errors.New("close failed")
+		for _, reader := range []io.Reader{strings.NewReader(`{"ok":true}`), errReader{}} {
+			calls := 0
+			c := &Client{
+				baseURL: "https://api.test",
+				httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+					calls++
+					return &http.Response{StatusCode: http.StatusOK, Body: closeErrorBody{Reader: reader, err: closeErr}}, nil
+				})},
+				accessToken: "tok",
+				tokenExpiry: time.Now().Add(time.Hour),
+				maxRetries:  1,
+			}
+			_, err := c.Do(context.Background(), http.MethodPost, "/x", nil, nil)
+			if !errors.Is(err, closeErr) || calls != 1 {
+				t.Fatalf("expected close error without retry, got %v after %d calls", err, calls)
+			}
 		}
 	})
 

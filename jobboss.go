@@ -11,6 +11,7 @@ import (
 // Public type aliases re-exported from internal implementation.
 type (
 	Config                       = internal.Config
+	OnPremisesCredentials        = internal.OnPremisesCredentials
 	Client                       = internal.Client
 	TokenResponse                = internal.TokenResponse
 	APIError                     = internal.APIError
@@ -138,6 +139,14 @@ const (
 )
 
 func NewClient(cfg Config) *Client { return internal.NewClient(cfg) }
+
+func NewOnPremisesClient(cfg Config, credentials OnPremisesCredentials) (*Client, error) {
+	return internal.NewOnPremisesClient(cfg, credentials)
+}
+
+func RegisterOnPremises(ctx context.Context, cfg Config, credentials OnPremisesCredentials, password string) (string, error) {
+	return internal.RegisterOnPremises(ctx, cfg, credentials, password)
+}
 
 func NewQuery() url.Values { return internal.NewQuery() }
 

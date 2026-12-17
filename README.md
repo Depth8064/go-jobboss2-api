@@ -26,6 +26,7 @@ This module provides a fully featured, typed client for JobBOSS2 endpoints, incl
 
 - Full OpenAPI v1 group coverage with typed request and response models
 - OAuth2 client-credentials token handling
+- On-premises registration and bearer-token login
 - Automatic token caching and refresh
 - Automatic token refresh-and-retry on 401 (max 3 total attempts by default)
 - Automatic retry with exponential backoff + jitter for transient errors (5xx, 429, network)
@@ -95,6 +96,55 @@ if err != nil {
 fmt.Printf("orders: %d\n", len(orders.Data))
 ```
 
+## On-premises API
+
+The on-premises installation uses a company API key, a local user and a
+registered password hash instead of cloud OAuth credentials. The configured
+base URL must include the application's virtual directory, if any. Resource
+methods and generic request helpers use the same local v1 endpoints; an
+installation's Swagger is authoritative for its available operations.
+For local typed create calls, both bare resource objects and `Data` envelopes
+are accepted; the result is available in `SingleResponse.Data`.
+Some typed models contain only a subset of fields; use generic request helpers
+with your own payload and response types for other fields or operations.
+
+Register once, store the returned hash as a secret, and use it for subsequent
+logins:
+
+```go
+cfg := jobboss.Config{BaseURL: "https://jobboss.example.com/E2Shop"}
+credentials := jobboss.OnPremisesCredentials{
+	APIKey:   os.Getenv("JOBBOSS_API_KEY"),
+	Username: os.Getenv("JOBBOSS_USERNAME"),
+}
+hash, err := jobboss.RegisterOnPremises(ctx, cfg, credentials, os.Getenv("JOBBOSS_PASSWORD"))
+if err != nil {
+	return err
+}
+// Store hash securely; do not log it.
+credentials.PasswordHash = hash
+client, err := jobboss.NewOnPremisesClient(cfg, credentials)
+if err != nil {
+	return err
+}
+orders, err := client.GetOrders(ctx, nil)
+```
+
+In normal use, load the previously stored hash instead of registering on every
+startup. The client caches the bearer token and logs in again after a 401.
+The installed Swagger inspected for this feature specifies **query parameters**
+for both registration and login, including the password or hash and API key.
+These may be recorded by web servers, proxies, and monitoring systems even
+over HTTPS. Protect and restrict those logs, use a dedicated least-privilege
+account, and prefer HTTPS. Plain HTTP exposes credentials and tokens on the
+network and requires explicit `AllowInsecureHTTP: true` in the credentials.
+Redirects are rejected, and authenticated requests must stay within the
+configured application URL. No live instance was used for write testing.
+The existing transient retry policy also applies to local writes; configure
+`MaxRetries: -1` when a write must not be automatically retried.
+
+Cloud v2 is not covered by the typed v1 resource methods.
+
 ## Update Semantics (PATCH)
 
 Many JobBOSS update endpoints return `204 No Content` after a successful `PATCH`.
@@ -146,6 +196,9 @@ client := jobboss.NewClient(jobboss.Config{
 ```
 
 On final failure after all retries, the returned error is an `*APIError`. For `429` responses, `APIError.RetryAfter` holds the raw `Retry-After` header value.
+If reading or closing a response fails, the client reports the error without
+retrying it. A write may already have succeeded; reconcile its outcome before
+retrying.
 
 ## Defaults
 
