@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -20,7 +21,7 @@ const (
 	defaultResponseBodySize      = 10 * 1024 * 1024
 	defaultAPIServerURL          = "https://api-jb2.integrations.ecimanufacturing.com"
 	defaultAuthServerURL         = "https://api-user.integrations.ecimanufacturing.com"
-	defaultTokenEndpointPath     = "/oauth2/api-user/token"
+	defaultTokenEndpointPath     = "/oauth2/api-user/token" // #nosec G101 -- endpoint path, not a credential.
 	defaultTokenScope            = "openid"
 	defaultTokenEarlyRefreshSkew = 5 * time.Minute
 	defaultMaxAuthRetryOn401     = 2
@@ -307,7 +308,7 @@ func (c *Client) retryDelay(attempt int, retryAfterHeader string) time.Duration 
 	if maxJitter <= 0 {
 		return backoff
 	}
-	return backoff + time.Duration(rand.Int63n(int64(maxJitter)+1))
+	return backoff + time.Duration(rand.Int63n(int64(maxJitter)+1)) // #nosec G404 -- retry jitter is not security-sensitive.
 }
 
 func buildAPIURL(baseURL, endpoint string) (string, error) {
@@ -444,9 +445,12 @@ retryLoop:
 			}
 
 			respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, defaultResponseBodySize))
-			resp.Body.Close()
+			closeErr := resp.Body.Close()
 			if readErr != nil {
-				return nil, 0, fmt.Errorf("read API response: %w", readErr)
+				return nil, 0, fmt.Errorf("read API response: %w", errors.Join(readErr, closeErr))
+			}
+			if closeErr != nil {
+				return nil, 0, fmt.Errorf("close API response: %w", closeErr)
 			}
 
 			if resp.StatusCode == http.StatusUnauthorized && attempt < c.max401Retries {

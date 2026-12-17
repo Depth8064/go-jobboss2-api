@@ -196,6 +196,9 @@ client := jobboss.NewClient(jobboss.Config{
 ```
 
 On final failure after all retries, the returned error is an `*APIError`. For `429` responses, `APIError.RetryAfter` holds the raw `Retry-After` header value.
+If reading or closing a response fails, the client reports the error without
+retrying it. A write may already have succeeded; reconcile its outcome before
+retrying.
 
 ## Defaults
 
